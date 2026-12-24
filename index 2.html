@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Scanner">
+<title>Nifty 500 Bullish Scanner</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202b;--mut:#667085;--line:#e3e6ea;--up:#12805c;--dn:#c0392b;--acc:#2457d6}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1318;--card:#171d24;--ink:#e6eaf0;--mut:#98a2b3;--line:#29313b;--up:#3ecf8e;--dn:#ff6b5e;--acc:#7aa2ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,sans-serif}
+main{max-width:1200px;margin:auto;padding:16px}
+h1{font-size:20px;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+input[type=number]{width:110px}
+button{cursor:pointer}button.go{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+progress{width:100%;height:8px;margin-top:10px}
+.mut{color:var(--mut)}.warn{color:var(--dn)}
+.scroll{overflow:auto;max-height:60vh}
+table{width:100%;border-collapse:collapse;white-space:nowrap}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:right}
+th{position:sticky;top:0;background:var(--card);cursor:pointer;font-size:12px;color:var(--mut)}
+td:first-child,th:first-child,td.l,th.l{text-align:left}
+tbody tr{cursor:pointer}tbody tr:hover,tr.sel{background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.buy{color:var(--up);font-weight:600}
+svg{width:100%;height:auto;display:block}
+.gates span{display:inline-block;margin:0 12px 4px 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}
+.kv b{display:block;font-size:16px}.kv small{color:var(--mut)}
+input,select{font-size:16px;max-width:100%}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+@media(max-width:600px){main{padding:8px}input[type=number],#q{width:140px}th,td{padding:10px 5px;display:none}
+th:nth-child(1),td:nth-child(1),th:nth-child(2),td:nth-child(2),th:nth-child(6),td:nth-child(6),th:nth-child(7),td:nth-child(7){display:table-cell}}
+</style>
+</head>
+<body><main>
+<h1>Nifty 500 Bullish Multi-Timeframe Scanner</h1>
+
+<div class="card">
+  <div class="row">
+    <label>Show<select id="view"><option value="buy">Buy candidates</option><option value="near">One filter short</option><option value="all">All scanned</option></select></label>
+    <label>Minimum score (75+)<input id="min" type="number" value="75" min="75" max="100"></label>
+    <label>Search<input id="q" placeholder="Symbol or company"></label>
+    <label>Capital (₹)<input id="cap" type="number" min="0" step="10000"></label>
+    <label>Risk per trade (%)<input id="risk" type="number" value="1" min="0" step="0.25"></label>
+    <a href="scan.csv" download>Download CSV</a>
+  </div>
+  <div id="meta" class="mut" style="margin-top:8px"></div>
+</div>
+
+<div class="card"><div class="scroll"><table><thead></thead><tbody></tbody></table></div><div id="empty"></div></div>
+<div class="card" id="detail" hidden></div>
+<p class="mut">Research tool, not investment advice. Yahoo Finance data can be delayed or wrong; verify prices and liquidity with your broker.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"-").replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const COLS=[["Symbol","Symbol"],["Score","Score"],["Pattern","Pattern"],["Pattern_TF","TF"],["Daily_Close","Close"],["Entry_Trigger","Entry"],["Stop_Loss","Stop"],["Target_1_2R","T1 (2R)"],["Target_2_3R","T2 (3R)"],["Volume_Ratio","Vol x"],["RSI_D","RSI"],["Upside_to_Resistance_R","Room (R)"]];
+let rows=[],charts={},meta=null,sortKey="Score",sortDir=-1,selected=null;
+
+const gates=r=>[["Score ≥ "+minScore(),r.Score>=minScore()],["Close above 20-day high",r.Daily_Close>r.Breakout_Level],["Volume ≥ 1.5x",r.Volume_Ratio>=1.5],["≥ 2R room to 60-day high",r.Upside_to_Resistance_R>=2]];
+const minScore=()=>Math.max(75,+$("min").value||75);
+const isBuy=r=>r.Trade_Status==="BUY CANDIDATE"&&r.Score>=minScore();
+
+function render(){
+  const q=$("q").value.trim().toLowerCase(),view=$("view").value;
+  const list=rows.filter(r=>(view==="all"||(view==="buy"?isBuy(r):!isBuy(r)&&gates(r).filter(g=>!g[1]).length===1))
+      &&(!q||(r.Symbol+" "+r.Company).toLowerCase().includes(q)))
+    .sort((a,b)=>{const x=a[sortKey],y=b[sortKey];if(x===y)return 0;if(x==null)return 1;if(y==null)return -1;return (x>y?1:-1)*sortDir});
+  document.querySelector("thead").innerHTML="<tr>"+COLS.map(([k,n])=>`<th data-k="${k}" class="${k==="Pattern"?"l":""}">${n}${k===sortKey?(sortDir>0?" ▲":" ▼"):""}</th>`).join("")+"</tr>";
+  document.querySelector("tbody").innerHTML=list.map(r=>`<tr data-s="${esc(r.Symbol)}" class="${r.Symbol===selected?"sel":""}">`+COLS.map(([k])=>`<td class="${k==="Symbol"&&isBuy(r)?"buy":""} ${k==="Pattern"?"l":""}">${esc(r[k])}</td>`).join("")+"</tr>").join("");
+  $("empty").innerHTML=list.length?"":!rows.length?'<p class="mut">No results yet.</p>':view==="buy"&&!q?'<p><b>NO TRADE — EDGE NOT SUFFICIENT.</b> No stock passed all filters.</p>':'<p class="mut">Nothing matches.</p>';
+  if(meta){
+    $("meta").innerHTML=`Candles up to ${esc(meta.last_candle)} · scanned ${esc(meta.scanned_at)} · ${meta.usable} of ${meta.total} usable · ${rows.filter(isBuy).length} buy candidates`
+      +(meta.partial_candle?'<div class="warn">Scanned during market hours: today\'s candle was incomplete, so volume and breakout readings are unreliable. Re-run after 15:45.</div>':"")
+      +(meta.skipped.length?`<details><summary>${meta.skipped.length} skipped (no data or short history)</summary>${esc(meta.skipped.join(", "))}</details>`:"");
+  }
+}
+
+async function show(symbol){
+  selected=symbol;render();
+  const r=rows.find(x=>x.Symbol===symbol),bars=charts[symbol],cap=+$("cap").value,pct=+$("risk").value,per=r.Entry_Trigger-r.Stop_Loss;
+  let size="Enter capital above to size the position.";
+  if(cap>0&&pct>0&&per>0){const n=Math.max(0,Math.floor(Math.min(cap*pct/100/per,cap/r.Entry_Trigger)));
+    size=`Cash-equity size: <b>${n}</b> shares · value ₹${Math.round(n*r.Entry_Trigger).toLocaleString("en-IN")} · loss at stop ₹${Math.round(n*per).toLocaleString("en-IN")} (before slippage, gaps and costs)`}
+  $("detail").hidden=false;
+  $("detail").innerHTML=`<h1>${esc(r.Symbol)} <span class="mut">${esc(r.Company)}</span></h1>
+   <div class="gates">${gates(r).map(([n,ok])=>`<span class="${ok?"buy":"warn"}">${ok?"✓":"✗"} ${n}</span>`).join("")}</div>
+   <div class="kv">${[["Entry trigger","Entry_Trigger"],["Stop","Stop_Loss"],["Target 2R","Target_1_2R"],["Target 3R","Target_2_3R"]].map(([n,k])=>`<div><small>${n}</small><b>${esc(r[k])}</b></div>`).join("")}</div>
+   <div>${size}</div>${draw(bars,r)}
+   <div>Trends: ${[["Weekly","Weekly_Trend"],["Daily","Daily_Trend"],["4H","4H_Trend"],["1H","1H_Trend"]].map(([n,k])=>`${n} ${r[k]?"✓":"✗"}`).join(" · ")}</div>
+   <div class="mut">Patterns (heuristic): ${esc(r.Patterns_Found)}</div>`;
+  $("detail").scrollIntoView({behavior:"smooth",block:"nearest"});
+}
+
+function draw(bars,r){
+  const narrow=innerWidth<600,W=narrow?480:1000,H=420,PH=330,R=narrow?120:110;if(narrow)bars=bars.slice(-60);
+  const levels=[["Entry",r.Entry_Trigger,"var(--acc)"],["Stop",r.Stop_Loss,"var(--dn)"],["T1",r.Target_1_2R,"var(--up)"],["T2",r.Target_2_3R,"var(--up)"],["60D high",r.Resistance_60D,"var(--mut)"]].filter(l=>l[1]!=null);
+  const hi=Math.max(...bars.map(b=>b[2]),...levels.map(l=>l[1])),lo=Math.min(...bars.map(b=>b[3]),...levels.map(l=>l[1]));
+  const y=p=>10+(hi-p)/(hi-lo||1)*(PH-20),step=(W-R)/bars.length,vmax=Math.max(...bars.map(b=>b[5]))||1;
+  let s=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily candles with trade levels">`;
+  bars.forEach(([d,o,h,l,c,v],i)=>{const x=i*step+step/2,col=c>=o?"var(--up)":"var(--dn)",vh=v/vmax*70;
+    s+=`<g><title>${d} O ${o} H ${h} L ${l} C ${c} V ${v}</title><path stroke="${col}" d="M${x} ${y(h)}V${y(l)}"/><rect fill="${col}" x="${x-step*.35}" width="${step*.7}" y="${y(Math.max(o,c))}" height="${Math.max(1,Math.abs(y(o)-y(c)))}"/><rect fill="${col}" opacity=".35" x="${x-step*.35}" width="${step*.7}" y="${H-18-vh}" height="${vh}"/></g>`});
+  levels.forEach(([n,p,col])=>s+=`<path stroke="${col}" stroke-dasharray="5 4" d="M0 ${y(p)}H${W-R}"/><text x="${W-R+6}" y="${y(p)+4}" fill="${col}" font-size="13">${n} ${p}</text>`);
+  return s+`<text x="0" y="${H-4}" fill="var(--mut)" font-size="12">${bars[0][0]}</text><text x="${W-R}" y="${H-4}" text-anchor="end" fill="var(--mut)" font-size="12">${bars.at(-1)[0]}</text></svg>`;
+}
+
+async function load(){
+  try{const d=await (await fetch("data.json?t="+Date.now(),{cache:"no-store"})).json();rows=d.rows;charts=d.charts;meta=d.meta;render()}
+  catch{$("empty").textContent="Could not load results. Has the first scan finished?"}
+}
+["q","min","view"].forEach(i=>$(i).oninput=render);
+["cap","risk"].forEach(i=>$(i).oninput=()=>selected&&show(selected));
+document.querySelector("thead").onclick=e=>{const k=e.target.dataset.k;if(!k)return;sortDir=k===sortKey?-sortDir:-1;sortKey=k;render()};
+document.querySelector("tbody").onclick=e=>{const tr=e.target.closest("tr");if(tr)show(tr.dataset.s)};
+load();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)load()});
+</script>
+</body></html>
