@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-     - run: unzip -o scanner_v2.zip
+      - run: unzip -o scanner_v2.zip
       - run: pip install -r requirements.txt
       - run: python publish.py
       - uses: actions/upload-pages-artifact@v3
